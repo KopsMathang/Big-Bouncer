@@ -1,0 +1,116 @@
+/**
+ * Core Philosophy: This ruleset implements a strict, centralized Role-Based Access Control (RBAC) model.
+ * A single 'admin' role is granted full read and write access to all data collections. All other users,
+ * whether authenticated or anonymous, are denied all access.
+ *
+ * Data Structure: The data is organized into three top-level collections:
+ * - /eviction/{evictionId}: Contains sensitive eviction notice information.
+ * - /dept/{deptId}: Contains sensitive client debt information.
+ * - /roles_admin/{userId}: A special collection used for authorization. A user's admin
+ *   status is determined by the existence of a document here.
+ *
+ * Key Security Decisions:
+ * - Admin-Only Access: All data in the /eviction and /dept collections is strictly private and
+ *   accessible only to authenticated users who are designated as administrators.
+ * - Database-Based Roles: Admin status is not managed via Firebase Auth custom claims. Instead, it is
+ *   determined by the existence of a document in the `/roles_admin/{userId}` path. This makes role
+ *   management auditable and manageable directly within Firestore, typically via a trusted server
+ *   environment (e.g., Cloud Functions with the Admin SDK).
+ * - Client-Side Immutability of Roles: The `/roles_admin` collection is made read-only and write-only from
+ *   the client. This is a critical security measure to prevent any user, including an existing admin, from
+ *   escalating privileges or modifying roles from an insecure client environment.
+ * - No Public Data: There are no publicly readable collections. Default access is closed.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------------
+    // Helper Functions
+    // ------------------------------------------------------------------------
+
+    /**
+     * Returns true if the user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Returns true if the authenticated user is an administrator.
+     * Admin status is determined by the existence of a document in the
+     * /roles_admin collection corresponding to the user's UID.
+     */
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/roles_admin/$(request.auth.uid));
+    }
+
+    // ------------------------------------------------------------------------
+    // Collection Rules
+    // ------------------------------------------------------------------------
+
+    /**
+     * @description Controls access to eviction notices. Only users with the 'admin' role can read or write eviction data.
+     * @path /eviction/{evictionId}
+     * @allow (get) An admin user requests to view a specific eviction document.
+     * @allow (create) An admin user creates a new eviction notice.
+     * @deny (list) A non-admin authenticated user attempts to list all eviction notices.
+     * @deny (update) An anonymous user attempts to modify an eviction notice.
+     * @principle Enforces a strict role-based access control model where only designated admins can manage sensitive data.
+     */
+    match /eviction/{evictionId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin();
+      allow update: if isAdmin() && resource != null;
+      allow delete: if isAdmin() && resource != null;
+    }
+
+    /**
+     * @description Controls access to debt records. Only users with the 'admin' role can read or write debt data.
+     * @path /dept/{deptId}
+     * @allow (list) An admin user requests to list all debt records.
+     * @allow (delete) An admin user deletes an existing debt record.
+     * @deny (get) A non-admin authenticated user attempts to read a specific debt record.
+     * @deny (create) An anonymous user tries to create a new debt record.
+     * @principle Enforces a strict role-based access control model where only designated admins can manage sensitive data.
+     */
+    match /dept/{deptId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin();
+      allow update: if isAdmin() && resource != null;
+      allow delete: if isAdmin() && resource != null;
+    }
+
+    /**
+     * @description Controls access to advertisement images. Only users with the 'admin' role can read or write data.
+     * @path /advertisements/{advertisementId}
+     */
+    match /advertisements/{advertisementId} {
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin();
+      allow update: if isAdmin() && resource != null;
+      allow delete: if isAdmin() && resource != null;
+    }
+
+    /**
+     * @description Manages admin role assignments. This collection is used as a lookup for authorization checks.
+     * It is made completely immutable from the client-side to prevent privilege escalation.
+     * Roles must be managed from a trusted server environment using the Admin SDK.
+     * @path /roles_admin/{userId}
+     * @allow (None) All client-side requests are denied.
+     * @deny (create) An admin user attempts to make another user an admin from the client application.
+     * @deny (get) Any user attempts to read a role document.
+     * @principle Prevents client-side privilege escalation by making role assignments server-only operations.
+     */
+    match /roles_admin/{userId} {
+      allow get: if false;
+      allow list: if false;
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
